@@ -14,6 +14,8 @@
 # | GPUS_PER_NODE | 12      | tiles per node                            |
 # | TP            | 2       | trainer tensor-parallel degree            |
 # | GEN_TP        | 1       | generator tensor-parallel degree          |
+# | MODEL_FLAVOR  | 0.6B    | Qwen3 flavor (0.6B, 1.7B, 4B)             |
+# | CHECKPOINT_INTERVAL | 1000 | steps between checkpoints (1000 = none) |
 # | TORCHTITAN_RL_DUMP_FOLDER | outputs/grpo_2n_<timestamp> |
 # | EXTRA_ARGS    | empty   | extra torchtitan.rl.train arguments       |
 #
@@ -42,6 +44,8 @@ export VAL_SAMPLES="${VAL_SAMPLES:-20}"
 export GPUS_PER_NODE="${GPUS_PER_NODE:-12}"
 export TP="${TP:-2}"
 export GEN_TP="${GEN_TP:-1}"
+export MODEL_FLAVOR="${MODEL_FLAVOR:-0.6B}"
+export CHECKPOINT_INTERVAL="${CHECKPOINT_INTERVAL:-1000}"
 export OUTPUT_DIR="${OUTPUT_DIR:-${TT_DIR}/outputs}"
 export TORCHTITAN_RL_DUMP_FOLDER="${TORCHTITAN_RL_DUMP_FOLDER:-${OUTPUT_DIR}/grpo_2n_$(date +%Y%m%d_%H%M%S)}"
 case "${TORCHTITAN_RL_DUMP_FOLDER}" in
@@ -52,8 +56,24 @@ export TORCHTITAN_RL_DUMP_FOLDER
 mkdir -p "${TORCHTITAN_RL_DUMP_FOLDER}"
 
 # Cray PALS mpiexec. The conda env ships Intel MPI's mpiexec, which rejects
-# PALS options, so this must point at the Cray launcher.
-export MPIEXEC="${MPIEXEC:-mpiexec}"
+# PALS options, so this must point at the Cray launcher. setup_env.sh already
+# probes both layouts; repeat the reference probe here for a caller that
+# supplied neither MPIEXEC nor PALS_BIN.
+if [ -z "${MPIEXEC:-}" ]; then
+    for _pals in /opt/cray/pals/bin/mpiexec /opt/cray/pals/1.8/bin/mpiexec; do
+        if [ -x "$_pals" ]; then
+            MPIEXEC="$_pals"
+            break
+        fi
+    done
+    unset _pals
+fi
+if [ -z "${MPIEXEC:-}" ]; then
+    echo "ERROR: no Cray PALS mpiexec found; set MPIEXEC or PALS_BIN" >&2
+    exit 2
+fi
+export MPIEXEC
+export PATH="$(dirname "${MPIEXEC}"):${PATH}"
 
 EXTRA_ARGS=()
 while [ $# -gt 0 ]; do

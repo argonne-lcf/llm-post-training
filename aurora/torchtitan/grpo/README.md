@@ -32,14 +32,39 @@ nohup bash scripts/create_env.sh > create_env.log 2>&1 &
 tail -f create_env.log        # done at "===== Environment ready."
 ```
 
-Defaults are self-contained in this directory. Override `DATA_SANDBOX` to
-keep the env, clones and assets on a project filesystem; `CONDA_ENV`,
-`REPOS_DIR` and `DATA_MODEL_PATH` can also be set individually.
+If you build the environment with the command above, the defaults are
+self-contained in this directory. To reuse an environment or assets that
+already exist elsewhere, set the following in every shell and inside an
+interactive job (`qsub` does not forward them):
+
+| Variable | Meaning |
+|---|---|
+| `DATA_SANDBOX` | Root containing the conda env and `venv_repos/`; defaults to this directory. |
+| `ENV_NAME` | Conda env name under `$DATA_SANDBOX`; defaults to `conda_titanRL_torch215`. |
+| `DATA_MODEL_PATH` | Root containing `Qwen/Qwen3-0.6B` and the dataset cache; defaults to `$DATA_SANDBOX/huggingface`. |
+| `HF_HOME` | Hugging Face cache; defaults to `$DATA_MODEL_PATH/cache`. |
+| `HF_ASSETS_PATH` | Exact model directory; defaults to `$DATA_MODEL_PATH/$HF_MODEL_REPO`. |
+
+`REPOS_DIR` (default `$DATA_SANDBOX/venv_repos`), `CONDA_ENV` (full env
+path), `HF_MODEL_REPO` (default `Qwen/Qwen3-0.6B`) and
+`HF_DATASETS_CACHE` (default `$HF_HOME/datasets`) can also be overridden.
+For example:
+
+```bash
+export DATA_SANDBOX=/path/to/data_sandbox
+export ENV_NAME=conda_titanRL_torch215
+export DATA_MODEL_PATH=/path/to/huggingface
+export HF_HOME=$DATA_MODEL_PATH/cache
+export HF_ASSETS_PATH=$DATA_MODEL_PATH/Qwen/Qwen3-0.6B
+```
+
+Then run `source scripts/setup_env.sh` in each shell.
 
 ## 2. Fetch the model and dataset
 
-Run on a login node, which is where the outbound network is. Set these for
-every later command too, in every shell and inside an interactive job:
+Run on a login node, which is where the outbound network is. Set the
+variables above for every later command too, in every shell and inside an
+interactive job:
 
 ```bash
 source scripts/setup_env.sh
@@ -51,13 +76,19 @@ The runs are offline, so `HF_HOME` and `HF_DATASETS_CACHE` (derived from
 
 ## 3. Train
 
-Set the site-specific values once per shell:
+For the AuroraGPT allocation on Aurora, set these once per shell (the
+interactive command below uses the two-node `debug` queue):
 
 ```bash
-export PBS_ACCOUNT=<allocation>
-export PBS_QUEUE=<queue>
-export PBS_FILESYSTEMS=<filesystem>
+export PBS_ACCOUNT=AuroraGPT
+export PBS_QUEUE=debug
+export PBS_FILESYSTEMS=home:flare
 ```
+
+`fabric_env.sh` defaults `FI_PROVIDER` to `cxi` after `setup_env.sh` runs
+`module reset`, rather than inheriting the image's `cxi,tcp;ofi_rxm` value.
+That value makes oneCCL 2022.1.2 fall back to TCP and segfault on compute
+nodes. Set `TITAN_XPU_FI_PROVIDER` only if a different provider is required.
 
 Batch — `grpo/submit_grpo.sh` qsubs `grpo/run_grpo.sh`, which runs inside the
 allocation:

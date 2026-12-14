@@ -193,7 +193,7 @@ mpiexec --hostfile "$PBS_NODEFILE" -n "$((NNODES * NRANKS_PER_NODE))" --ppn "$NR
     source "${TRL_DIR}/scripts/configure_ccl.sh"
 
     # train_grpo.py lives in WF_DIR; the shared diagnostics package lives in
-    # TRL_DIR. The script's own directory is on sys.path already, so only
+    # TRL_DIR. The script directory is on sys.path already, so only
     # TRL_DIR needs adding for `from diagnostics.phase_timers import ...`.
     export PYTHONPATH="${TRL_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
 

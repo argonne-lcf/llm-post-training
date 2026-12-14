@@ -132,7 +132,7 @@ pip install "triton==${TRITON_XPU_VERSION}+xpu" --no-deps \
 
 # Install the rest of vLLM's XPU requirements without replacing torch/triton.
 # The pinned vllm_xpu_kernels wheel comes from the find-links in xpu.txt.
-_VLLM_REQS_TMP="$(mktemp "${TMPDIR:-/tmp}/vllm_reqs.XXXXXX.txt")"
+_VLLM_REQS_TMP="$(mktemp /tmp/vllm_reqs.XXXXXX.txt)"
 trap 'rm -f "$_VLLM_REQS_TMP" "${CONSTRAINT:-}"' EXIT
 grep -vE "^(torch|torchaudio|torchvision|triton)\b" "${REPOS_DIR}/vllm/requirements/xpu.txt" \
     | sed "s#^-r common.txt#-r ${REPOS_DIR}/vllm/requirements/common.txt#" \
@@ -167,19 +167,40 @@ clone_at "$MONARCH_REPO" "$MONARCH_REF" "${REPOS_DIR}/monarch"
 cd "${REPOS_DIR}/monarch"
 pip install "setuptools-rust>=1.9.0" 2>&1 | tail -n 2 || true
 
-# Resolve libclang for bindgen and a GNU gcc for the Rust link.
-if [ -z "${LIBCLANG_PATH:-}" ] && [ -n "${LLVM_ROOT:-}" ] \
-    && [ -e "${LLVM_ROOT}/lib/libclang.so" ]; then
-    export LIBCLANG_PATH="${LLVM_ROOT}/lib"
-    _clang_include="$(ls -d "${LLVM_ROOT}/lib/clang/"*/include 2>/dev/null | sort -V | tail -1)"
-    [ -n "$_clang_include" ] && export BINDGEN_EXTRA_CLANG_ARGS="${BINDGEN_EXTRA_CLANG_ARGS:-} -I$_clang_include"
+# Resolve GCC/LLVM for bindgen. The guide's spack paths rotate with system
+# upgrades, so discover them dynamically, then fall back to the guide's exact
+# paths, the environment, and llvm-config.
+if [ -z "${LIBCLANG_PATH:-}" ]; then
+    _llvm_root="$(ls -d /opt/aurora/*/spack/unified/*/install/linux-x86_64/llvm-develop* 2>/dev/null | sort -V | tail -1)"
+    [ -z "$_llvm_root" ] && _llvm_root="$(ls -d /opt/aurora/*/spack/unified/*/install/linux-x86_64/llvm* 2>/dev/null | sort -V | tail -1)"
+    if [ -n "$_llvm_root" ] && [ -e "$_llvm_root/lib/libclang.so" ]; then
+        export LIBCLANG_PATH="$_llvm_root/lib"
+        _clang_include="$(ls -d "$_llvm_root/lib/clang/"*/include 2>/dev/null | sort -V | tail -1)"
+        [ -n "$_clang_include" ] && export BINDGEN_EXTRA_CLANG_ARGS="${BINDGEN_EXTRA_CLANG_ARGS:-} -I$_clang_include"
+        echo "      LIBCLANG_PATH=$LIBCLANG_PATH (spack LLVM $_llvm_root)"
+    elif [ -n "${LLVM_ROOT:-}" ] && [ -e "${LLVM_ROOT}/lib/libclang.so" ]; then
+        export LIBCLANG_PATH="${LLVM_ROOT}/lib"
+        _clang_include="$(ls -d "${LLVM_ROOT}/lib/clang/"*/include 2>/dev/null | sort -V | tail -1)"
+        [ -n "$_clang_include" ] && export BINDGEN_EXTRA_CLANG_ARGS="${BINDGEN_EXTRA_CLANG_ARGS:-} -I$_clang_include"
+        echo "      LIBCLANG_PATH=$LIBCLANG_PATH (from LLVM_ROOT=$LLVM_ROOT)"
+    elif [ -n "${LLVM:-}" ] && [ -e "$LLVM/lib/libclang.so" ]; then
+        export LIBCLANG_PATH="$LLVM/lib"
+        [ -e "$LLVM/lib/clang/23/include" ] && export BINDGEN_EXTRA_CLANG_ARGS="${BINDGEN_EXTRA_CLANG_ARGS:-} -I$LLVM/lib/clang/23/include"
+        echo "      LIBCLANG_PATH=$LIBCLANG_PATH (from LLVM=$LLVM)"
+    elif command -v llvm-config >/dev/null 2>&1; then
+        _llvm_lib="$(llvm-config --libdir 2>/dev/null || true)"
+        [ -e "$_llvm_lib/libclang.so" ] && export LIBCLANG_PATH="$_llvm_lib" \
+            && echo "      LIBCLANG_PATH=$_llvm_lib (llvm-config)"
+    fi
 fi
-if [ -z "${LIBCLANG_PATH:-}" ] && command -v llvm-config >/dev/null 2>&1; then
-    _llvm_lib="$(llvm-config --libdir 2>/dev/null || true)"
-    [ -e "${_llvm_lib}/libclang.so" ] && export LIBCLANG_PATH="${_llvm_lib}"
-fi
+# GCC: prefer the guide's pinned path, fall back to dirname gcc.
 if [ -z "${GCC:-}" ]; then
-    GCC="$(dirname -- "$(command -v gcc)")"
+    _guide_gcc="/opt/aurora/26.181.0/spack/unified/1.1.1/install/linux-x86_64/gcc-13.4.0-22p27zg/bin"
+    if [ -x "$_guide_gcc/gcc" ]; then
+        GCC="$_guide_gcc"
+    else
+        GCC="$(dirname -- "$(command -v gcc)")"
+    fi
 fi
 [ -x "${GCC}/gcc" ] || {
     echo "ERROR: set GCC to a directory containing gcc and g++" >&2
@@ -204,7 +225,7 @@ pip install pygtrie portpicker
 
 # -------------------------------------------------------- torchtitan deps ----
 echo "===== TorchTitan dependencies"
-_TT_RL_REQS_TMP="$(mktemp "${TMPDIR:-/tmp}/rl_reqs.XXXXXX.txt")"
+_TT_RL_REQS_TMP="$(mktemp /tmp/rl_reqs.XXXXXX.txt)"
 grep -v "^torchmonarch" "${TORCHTITAN_DIR}/torchtitan/rl/requirements.txt" > "$_TT_RL_REQS_TMP" 2>/dev/null || \
     grep -v "^torchmonarch" "${TORCHTITAN_DIR}/requirements.txt" > "$_TT_RL_REQS_TMP" 2>/dev/null || true
 pip install -r "${TORCHTITAN_DIR}/requirements.txt" -r "$_TT_RL_REQS_TMP" \

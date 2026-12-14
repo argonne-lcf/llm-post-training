@@ -39,8 +39,12 @@ _conda_base="${CONDA_PREFIX_BASE:-}"
 export ONEAPI_ENV_SCRIPT="${ONEAPI_ENV_SCRIPT:-${_SETUP_DIR}/env_2026.1.sh}"
 if [ -r "${ONEAPI_ENV_SCRIPT}" ]; then
     source "${ONEAPI_ENV_SCRIPT}"
+elif [ -r "${TORCHTITAN_DIR}/scripts/rl/xpu/env_torch215.sh" ]; then
+    source "${TORCHTITAN_DIR}/scripts/rl/xpu/env_torch215.sh"
+elif [ -r "${TORCHTITAN_DIR}/scripts/rl/xpu/env_torch214.sh" ]; then
+    source "${TORCHTITAN_DIR}/scripts/rl/xpu/env_torch214.sh"
 else
-    echo "setup_env.sh: ${ONEAPI_ENV_SCRIPT} not found" >&2
+    echo "setup_env.sh: ${ONEAPI_ENV_SCRIPT} not found; run scripts/create_env.sh first" >&2
 fi
 
 CONDA_MODULE="${CONDA_MODULE:-miniforge3}"
@@ -63,18 +67,28 @@ else
     echo "setup_env.sh: WARNING: ${CONDA_ENV} not activated; run scripts/create_env.sh" >&2
 fi
 
-# conda puts its own Intel MPI first on PATH. Prepend Cray PALS after
-# activation so both `mpiexec` and $MPIEXEC are the Cray launcher.
-export PALS_BIN="${PALS_BIN:-/opt/cray/pals/bin}"
-if [ -x "${PALS_BIN}/mpiexec" ]; then
+# conda puts its own Intel MPI first on PATH. Prefer Cray PALS: the reference
+# launcher probes both the Sunspot (/opt/cray/pals/bin) and Aurora
+# (/opt/cray/pals/1.8/bin) locations. PALS_BIN and MPIEXEC remain overridable.
+if [ -z "${MPIEXEC:-}" ]; then
+    for _pals_dir in "${PALS_BIN:-}" /opt/cray/pals/bin /opt/cray/pals/1.8/bin; do
+        [ -n "${_pals_dir}" ] || continue
+        if [ -x "${_pals_dir}/mpiexec" ]; then
+            PALS_BIN="${_pals_dir}"
+            MPIEXEC="${_pals_dir}/mpiexec"
+            break
+        fi
+    done
+    unset _pals_dir
+fi
+if [ -n "${PALS_BIN:-}" ] && [ -x "${PALS_BIN}/mpiexec" ]; then
     case ":${PATH}:" in
         *":${PALS_BIN}:"*) ;;
         *) export PATH="${PALS_BIN}:${PATH}" ;;
     esac
-    export MPIEXEC="${MPIEXEC:-${PALS_BIN}/mpiexec}"
-else
-    export MPIEXEC="${MPIEXEC:-mpiexec}"
 fi
+export PALS_BIN="${PALS_BIN:-}"
+if [ -n "${MPIEXEC:-}" ]; then export MPIEXEC; fi
 
 # Model and dataset. Defaults next to the env/clones; point DATA_MODEL_PATH at
 # a project filesystem if the example directory is on a small home quota.
@@ -89,9 +103,10 @@ export HF_HOME="${HF_HOME:-${DATA_MODEL_PATH}/cache}"
 export HF_DATASETS_CACHE="${HF_DATASETS_CACHE:-${HF_HOME}/datasets}"
 [ -f "${HF_HOME}/token" ] && export HF_TOKEN="${HF_TOKEN:-$(cat "${HF_HOME}/token")}"
 
-# Node-local Inductor cache: home is shared, and one cache written by every
-# node concurrently is slow and corrupts.
-export TORCHINDUCTOR_CACHE_DIR="${TORCHINDUCTOR_CACHE_DIR:-${TMPDIR:-/tmp}/${USER}/torchinductor_xpu}"
+# Node-local, not $HOME and not an inherited TMPDIR: home is shared, and one
+# Inductor cache written concurrently by every node is slow and corrupts.
+# Matches the reference's /tmp intent (fabric_env.sh also forces TMPDIR=/tmp).
+export TORCHINDUCTOR_CACHE_DIR="${TORCHINDUCTOR_CACHE_DIR:-/tmp/${USER}/torchinductor_xpu}"
 
 # Monarch's HostMesh::attach() barrier defaults to 60s, too tight here. The
 # value is parsed by humantime, so the unit is required.
@@ -105,5 +120,16 @@ fi
 
 export PYTHONUNBUFFERED=1
 export WANDB_MODE="${WANDB_MODE:-offline}"
+
+# Rollout workers inherit the login-node proxy and would proxy localhost env
+# steps through it. Keep loopback in both lists, preserving any site entries.
+case ",${no_proxy:-}," in
+    *,127.0.0.1,*) ;;
+    *) no_proxy="${no_proxy:+${no_proxy},}127.0.0.1,localhost"; export no_proxy ;;
+esac
+case ",${NO_PROXY:-}," in
+    *,127.0.0.1,*) ;;
+    *) NO_PROXY="${NO_PROXY:+${NO_PROXY},}127.0.0.1,localhost"; export NO_PROXY ;;
+esac
 
 echo "torchtitan: ${SYSTEM}, env ${CONDA_ENV} (torch $(${CONDA_ENV}/bin/python -c 'import torch; print(torch.__version__)' 2>/dev/null || echo unknown))"
