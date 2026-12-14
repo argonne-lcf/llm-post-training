@@ -38,9 +38,10 @@ export TORCH_LLM_ALLREDUCE="${TORCH_LLM_ALLREDUCE:-1}"
 # Node-local scratch. An inherited shared TMPDIR would put Inductor and other
 # per-node caches back on a filesystem every node writes concurrently.
 export TMPDIR=/tmp
-# Monarch creates its unix-socket runtime dir under XDG_RUNTIME_DIR. PAM's
-# /run/user/<uid> can disappear during a job, taking the socket with it.
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+# Monarch creates its unix-socket runtime dir under XDG_RUNTIME_DIR. PAM
+# pre-sets it to /run/user/<uid>, which can disappear during a job and take
+# the socket with it, so force node-local /tmp.
+export XDG_RUNTIME_DIR=/tmp
 export GLOO_SOCKET_IFNAME="${GLOO_SOCKET_IFNAME:-hsn0}"
 export VLLM_ENABLE_V1_MULTIPROCESSING="${VLLM_ENABLE_V1_MULTIPROCESSING:-1}"
 export HF_DATASETS_OFFLINE=1
